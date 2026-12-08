@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body { min-height: 100vh; }
+@keyframes pulse-bar { 0%,100% { opacity: 1; } 50% { opacity: .75; } }
+.pulse-bar { animation: pulse-bar 1.4s infinite; }
+@keyframes ring { 0% { r: 6; opacity: .9;} 100% { r: 38; opacity: 0;} }
+.ring { animation: ring 1.4s infinite; }

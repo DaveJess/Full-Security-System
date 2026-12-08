@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+.env.local
+.next
+__pycache__
+*.sqlite
+next-env.d.ts

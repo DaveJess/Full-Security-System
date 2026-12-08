@@ -1,0 +1,481 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema", "postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  schemas    = ["public", "security"]
+  extensions = [vector]
+}
+
+// ───────────────────────── ENUMS ─────────────────────────
+
+enum FacilityType {
+  FACTORY
+  DEPOT
+  STAGING_YARD
+  FARM
+
+  @@schema("public")
+}
+
+enum ZoneType {
+  GATE
+  WEIGHBRIDGE
+  WAREHOUSE
+  PRODUCTION_FLOOR
+  PERIMETER_SECTOR
+  LOCKER_ROOM
+
+  @@schema("public")
+}
+
+enum VisitStatus {
+  PENDING_APPROVAL
+  APPROVED
+  CHECKED_IN
+  CHECKED_OUT
+  EXPIRED
+  REJECTED
+
+  @@schema("public")
+}
+
+enum ScanDirection {
+  ENTRY
+  EXIT
+
+  @@schema("public")
+}
+
+enum ScanResult {
+  GRANTED
+  DENIED_ZONE
+  DENIED_EXPIRED
+  DENIED_NO_MATCH
+  DENIED_NOT_APPROVED
+
+  @@schema("public")
+}
+
+enum SupplierTier {
+  INTERNAL_DEPOT
+  CONTRACT_SUPPLIER
+  SPOT_SUPPLIER
+
+  @@schema("public")
+}
+
+enum ProductType {
+  OIL
+  GRAINS
+  SHEA_BUTTER
+  PKC
+  POULTRY_FISH
+
+  @@schema("public")
+}
+
+enum SignalState {
+  RED
+  AMBER
+  GREEN
+
+  @@schema("public")
+}
+
+enum TruckStatus {
+  SCHEDULED
+  DELAYED_EN_ROUTE
+  AT_STAGING
+  CLEARED
+  ON_WEIGHBRIDGE
+  COMPLETED
+  DIVERTED
+
+  @@schema("public")
+}
+
+enum FlowDirection {
+  INBOUND
+  OUTBOUND
+
+  @@schema("public")
+}
+
+enum PassSequence {
+  FIRST_PASS
+  SECOND_PASS
+
+  @@schema("public")
+}
+
+enum PassType {
+  GROSS
+  TARE
+
+  @@schema("public")
+}
+
+enum DeptStatus {
+  OPERATIONAL
+  STOP_WORK
+
+  @@schema("public")
+}
+
+enum StopReason {
+  CONVEYOR_BREAKDOWN
+  STORAGE_FULL
+  POWER_UTILITY_ISSUE
+  SCHEDULED_MAINTENANCE
+
+  @@schema("public")
+}
+
+enum SensorType {
+  FENCE_TRIPPING
+  VIBRATION
+  TAUT_WIRE
+  OPTICAL
+
+  @@schema("public")
+}
+
+enum AlertStatus {
+  ACTIVE
+  INVESTIGATING
+  RESOLVED
+
+  @@schema("public")
+}
+
+enum UserRole {
+  MD
+  CSO
+  SUPPLY_CHAIN_MANAGER
+  PRODUCTION_SUPERVISOR
+  GATE_SECURITY
+  YARD_MARSHAL
+  ADMIN
+
+  @@schema("public")
+}
+
+enum VerifiedStatus {
+  VERIFIED
+  UNVERIFIED
+  MISSED_CHECKIN
+
+  @@schema("security")
+}
+
+// ───────────────────────── PUBLIC SCHEMA ─────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  role         UserRole
+  facilityId   String?
+  createdAt    DateTime @default(now())
+
+  @@schema("public")
+}
+
+model Facility {
+  id        String       @id @default(cuid())
+  code      String       @unique
+  name      String
+  type      FacilityType
+  lat       Float?
+  lng       Float?
+  hectares  Float?
+  zones     Zone[]
+  slots     VisitSlot[]
+  bays      BayCapacity[]
+  trucks    TruckQueueSlot[]
+
+  @@schema("public")
+}
+
+model Zone {
+  id         String   @id @default(cuid())
+  facilityId String
+  facility   Facility @relation(fields: [facilityId], references: [id])
+  code       String   @unique
+  name       String
+  type       ZoneType
+  restricted Boolean  @default(false)
+  scans      CheckpointScan[]
+  fenceEvents PerimeterFenceEvent[]
+
+  @@schema("public")
+}
+
+model VisitorIdentity {
+  id            String   @id @default(cuid())
+  fullName      String
+  phone         String
+  email         String?
+  company       String?
+  // HMAC-SHA256(nin, NIN_HASH_PEPPER): deterministic for lookup, non-reversible
+  ninHash       String   @unique
+  nimcVerified  Boolean  @default(false)
+  nimcVerifiedAt DateTime?
+  // Searchable 512-d embedding (pgvector). Written/read via raw SQL.
+  faceEmbedding Unsupported("vector(512)")?
+  // AES-256-GCM encrypted canonical copy (iv:tag:ciphertext, base64)
+  embeddingCipher String?
+  photoUrl      String?
+  createdAt     DateTime @default(now())
+  slots         VisitSlot[]
+  scans         CheckpointScan[]
+
+  @@schema("public")
+}
+
+model VisitSlot {
+  id            String      @id @default(cuid())
+  bookingRef    String      @unique
+  visitorId     String
+  visitor       VisitorIdentity @relation(fields: [visitorId], references: [id])
+  facilityId    String
+  facility      Facility    @relation(fields: [facilityId], references: [id])
+  hostStaffId   String
+  hostName      String
+  purpose       String
+  allowedZones  String[]
+  slotTime      DateTime
+  passExpiresAt DateTime?
+  status        VisitStatus @default(PENDING_APPROVAL)
+  isWalkIn      Boolean     @default(false)
+  approvalToken String      @unique
+  approvedAt    DateTime?
+  createdAt     DateTime    @default(now())
+  scans         CheckpointScan[]
+
+  @@index([status, slotTime])
+  @@schema("public")
+}
+
+model CheckpointScan {
+  id         String        @id @default(cuid())
+  visitorId  String?
+  visitor    VisitorIdentity? @relation(fields: [visitorId], references: [id])
+  slotId     String?
+  slot       VisitSlot?    @relation(fields: [slotId], references: [id])
+  zoneId     String
+  zone       Zone          @relation(fields: [zoneId], references: [id])
+  direction  ScanDirection
+  result     ScanResult
+  similarity Float?
+  latencyMs  Int?
+  scannedAt  DateTime      @default(now())
+
+  @@index([zoneId, scannedAt])
+  @@schema("public")
+}
+
+model DepartmentSitrep {
+  id              String      @id @default(cuid())
+  departmentName  String      @unique
+  facilityId      String?
+  affectedProducts ProductType[]
+  status          DeptStatus  @default(OPERATIONAL)
+  reasonCode      StopReason?
+  estimatedResumeAt DateTime?
+  updatedBy       String
+  updatedAt       DateTime    @updatedAt
+
+  @@schema("public")
+}
+
+model AlgorithmConfig {
+  id                     String   @id @default(cuid())
+  name                   String
+  isActive               Boolean  @default(false)
+  storageModeActive      Boolean  @default(false)
+  depotWeight            Int      @default(50)
+  contractSupplierWeight Int      @default(50)
+  spotSupplierWeight     Int      @default(50)
+  slotGraceMinutes       Int      @default(15)
+  autoReorderEnabled     Boolean  @default(true)
+  waitTimeWeightPerMin   Float    @default(0.5)
+  stagingReadyBonus      Int      @default(100)
+  updatedBy              String
+  updatedAt              DateTime @updatedAt
+
+  @@schema("public")
+}
+
+model BayCapacity {
+  id            String      @id @default(cuid())
+  facilityId    String
+  facility      Facility    @relation(fields: [facilityId], references: [id])
+  productType   ProductType
+  maxConcurrent Int
+
+  @@unique([facilityId, productType])
+  @@schema("public")
+}
+
+model Consignment {
+  id           String       @id @default(cuid())
+  reference    String       @unique
+  supplierName String
+  supplierTier SupplierTier
+  productType  ProductType
+  direction    FlowDirection @default(INBOUND)
+  totalTrucks  Int
+  declaredKg   Float
+  trucks       TruckQueueSlot[]
+  createdAt    DateTime     @default(now())
+
+  @@schema("public")
+}
+
+model TruckQueueSlot {
+  id                   String        @id @default(cuid())
+  plateNumber          String
+  driverName           String
+  driverPhone          String
+  supplierTier         SupplierTier
+  productType          ProductType
+  direction            FlowDirection @default(INBOUND)
+  consignmentId        String
+  consignment          Consignment   @relation(fields: [consignmentId], references: [id])
+  facilityId           String
+  facility             Facility      @relation(fields: [facilityId], references: [id])
+  divertedFromFacilityId String?
+  scheduledSlotTime    DateTime
+  checkInAtStagingTime DateTime?
+  gpsLat               Float?
+  gpsLng               Float?
+  etaMinutes           Int?
+  status               TruckStatus   @default(SCHEDULED)
+  signalState          SignalState   @default(RED)
+  priorityScore        Float         @default(0)
+  isDelayedReordered   Boolean       @default(false)
+  waybillDeclaredKg    Float?
+  createdAt            DateTime      @default(now())
+  records              WeighbridgeRecord[]
+
+  @@index([facilityId, signalState])
+  @@schema("public")
+}
+
+model WeighbridgeRecord {
+  id                String       @id @default(cuid())
+  ticketNumber      String
+  truckSlotId       String
+  truck             TruckQueueSlot @relation(fields: [truckSlotId], references: [id])
+  passSequence      PassSequence
+  passType          PassType
+  weightKg          Float
+  waybillDeclaredKg Float?
+  netWeightKg       Float?
+  variancePercent   Float?
+  isFlagged         Boolean      @default(false)
+  hmacSignature     String
+  snapshotUrl       String?
+  deviceId          String
+  capturedAt        DateTime
+  createdAt         DateTime     @default(now())
+
+  @@unique([truckSlotId, passSequence])
+  @@schema("public")
+}
+
+// BRD Rule 5: manual override needs supervisor signature + immutable audit
+model WeightOverrideAudit {
+  id               String   @id @default(cuid())
+  weighbridgeRecordId String
+  originalWeightKg Float
+  newWeightKg      Float
+  reason           String
+  supervisorId     String
+  supervisorSignature String
+  createdAt        DateTime @default(now())
+
+  @@schema("public")
+}
+
+model PerimeterFenceEvent {
+  id              String      @id @default(cuid())
+  sectorCode      String
+  zoneId          String?
+  zone            Zone?       @relation(fields: [zoneId], references: [id])
+  sensorType      SensorType
+  severity        Int
+  lat             Float?
+  lng             Float?
+  ptzCameraPreset String?
+  status          AlertStatus @default(ACTIVE)
+  detectedAt      DateTime    @default(now())
+  resolvedAt      DateTime?
+
+  @@index([status, detectedAt])
+  @@schema("public")
+}
+
+// ───────────────────────── SECURITY SCHEMA (segregated from HR) ─────────────────────────
+
+model DutyPost {
+  id         String  @id @default(cuid())
+  code       String  @unique
+  name       String
+  facilityCode String
+  lat        Float
+  lng        Float
+  radiusM    Int     @default(50)
+  nfcTagId   String? @unique
+  guards     SecurityGuard[]
+
+  @@schema("security")
+}
+
+model SecurityGuard {
+  id                  String   @id @default(cuid())
+  guardCode           String   @unique
+  fullName            String
+  vendorName          String
+  biometricTemplateHash String
+  assignedPostId      String?
+  assignedPost        DutyPost? @relation(fields: [assignedPostId], references: [id])
+  active              Boolean  @default(true)
+  shifts              GuardShiftLog[]
+
+  @@schema("security")
+}
+
+model GuardShiftLog {
+  id             String   @id @default(cuid())
+  guardId        String
+  guard          SecurityGuard @relation(fields: [guardId], references: [id])
+  clockIn        DateTime
+  clockOut       DateTime?
+  // [{ at, postCode, method: "NFC"|"GEO", lat?, lng? }]
+  postCheckIns   Json     @default("[]")
+  verifiedStatus VerifiedStatus @default(UNVERIFIED)
+  shiftDate      DateTime @db.Date
+
+  @@index([shiftDate])
+  @@schema("security")
+}
+
+model VendorInvoiceAudit {
+  id            String   @id @default(cuid())
+  vendorName    String
+  shiftDate     DateTime @db.Date
+  billedCount   Int
+  verifiedCount Int
+  ratePerGuardNgn Int    @default(0)
+  createdAt     DateTime @default(now())
+
+  @@unique([vendorName, shiftDate])
+  @@schema("security")
+}
