@@ -39,6 +39,14 @@ async function main(): Promise<void> {
     } catch {
       res.status(503).json({ status: "degraded", db: "down" });
     }
+  }); 
+
+  app.get("/", (req, res) => {
+    res.status(200).json({
+      success: true,
+      message: "App is running",
+      status: "Working",
+    });
   });
 
   app.use("/api/v1", authenticate);
