@@ -1,10 +1,12 @@
-import { FacilityType, ZoneType, ProductType, SupplierTier, TruckStatus, SignalState, FlowDirection, PassSequence, PassType, VisitStatus, ScanDirection, ScanResult, AlertStatus, SensorType, UserRole } from "@prisma/client";
 import { prisma } from "../config/infra";
+import { FacilityType, ZoneType, ProductType, SupplierTier, TruckStatus, SignalState, FlowDirection, PassSequence, PassType, VisitStatus, ScanDirection, ScanResult, AlertStatus, SensorType, UserRole } from "@prisma/client";
 import { hashNin, randomToken } from "../utils/crypto";
 import { hashPassword } from "../utils/password";
 import { enrollEmbedding } from "./biometricService";
 import { recomputeQueue } from "./atcQueueService";
 import { hashTemplate, setBilling, toDay } from "./guardService";
+import { PrismaClient, type DutyPost } from "@prisma/client";
+
 
 /** Re-runnable: refreshes all SEED-* demo data relative to "now". Run with: npm run seed */
 const mins = (m: number): Date => new Date(Date.now() + m * 60_000);
@@ -184,12 +186,12 @@ async function visitors(): Promise<void> {
 
 async function guards(): Promise<void> {
   const postNames = ["MAIN-GATE", "WEIGHBRIDGE", "WAREHOUSE-A", "WAREHOUSE-B", "PERIM-N1", "PERIM-N2", "PERIM-S1", "PERIM-E1", "PERIM-W1", "PRODUCTION", "LOADING-BAY", "STAGING-ANNEX"];
-  const posts = [];
+  const posts: DutyPost[] = [];
   for (const [i, n] of postNames.entries()) {
     const code = `P-${n}`;
     posts.push(
       await prisma.dutyPost.upsert({
-        where: { code },
+        where: { code }, 
         update: {},
         create: { code, name: n.replace(/-/g, " "), facilityCode: "LAGOS", lat: 6.6018 + (i % 4) * 0.0006, lng: 3.3515 + Math.floor(i / 4) * 0.0006, radiusM: 50, nfcTagId: `NFC-${code}` },
       })
